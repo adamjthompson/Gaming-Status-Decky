@@ -1,0 +1,114 @@
+# Gaming Status for Decky
+
+A [Decky Loader](https://decky.xyz) plugin that reports what you're playing on
+your Steam Deck to Home Assistant over MQTT, for the
+[Gaming Status](https://github.com/adamjthompson/Gaming-Status) integration.
+
+It runs the same detection as the Linux version of
+[Gaming Status Agent](https://github.com/adamjthompson/Gaming-Status-Agent), in
+Game Mode and Desktop Mode, and publishes the same sensor in the same format.
+Home Assistant discovers it automatically, and Gaming Status treats it like any
+other copy of the Agent. Settings live in the Quick Access Menu (the **...**
+button) instead of a tray icon.
+
+## What it detects
+
+| Platform | How |
+|---|---|
+| **Non-Steam shortcuts** | Anything you've added to Steam as a non-Steam game: emulators set up by EmuDeck or Steam ROM Manager, RetroArch, other launchers. Reported under the shortcut's name, with the launcher `Non-Steam`. *On by default.* |
+| **Steam** *(off by default)* | The running game's AppId, matched to your installed games. Off by default, as in the Agent, because Home Assistant's own Steam integration would be a second, competing source. Switch it on if you don't use that. |
+| **Epic, GOG, Amazon Games** via [Heroic](https://heroicgameslauncher.com) | Reported under the game's store, with that store's gamertag, even when the game is launched from a Steam shortcut. |
+| **Lutris** | The game name Lutris gives the game's process. |
+| **PCSX2**, **RPCS3** *(off by default)* | The disc's title, read from the running emulator. Needs PINE (PCSX2) or the IPC server (RPCS3) switched on in the emulator; see the Agent's README. |
+| **Custom** | Rules in the config file (see [Settings](#settings)). |
+
+When more than one matches, the order is Steam, Heroic, Lutris, the emulators,
+non-Steam shortcuts, then Custom. A Heroic game started from a Steam shortcut
+therefore still shows as Epic or GOG, and PCSX2 with PINE shows the real game
+title instead of the shortcut's name.
+
+## Install
+
+Decky Loader must already be installed.
+
+1. Download `gaming-status-<version>.zip` from the [Releases page](../../releases/latest).
+2. In Decky, open **Settings → General** and switch on **Developer mode**.
+3. Open **Settings → Developer → Install Plugin from ZIP File** and pick the zip.
+   **Install Plugin from URL** also works, with the zip's download link.
+
+## Set up
+
+Open the Quick Access Menu, then **Gaming Status**:
+
+1. Under **MQTT**, enter your broker's address and login. The **Device name**
+   starts as `Steam Deck` and becomes the Home Assistant sensor
+   (`sensor.gsa_steam_deck`).
+2. Under **Platforms**, switch on the ones you use.
+3. Optionally, add **Gamertags**.
+4. Select **Save Settings**. The status at the top shows whether MQTT connected.
+
+**Run Diagnostics** shows what the plugin sees right now and why. Start there
+when something looks wrong. **Force Offline** publishes Offline straight away.
+
+If the Deck goes to sleep, the broker publishes Offline for it about a minute
+and a half later, through MQTT's Last Will. Disabling or uninstalling the
+plugin publishes Offline immediately.
+
+## Settings
+
+Settings are kept in `gsa_config.json` in Decky's settings folder for the
+plugin, usually `~/homebrew/settings/gaming-status/` (the **Config** line of
+**Run Diagnostics** shows the exact path), in the same format as the Agent's. Only your user can read the file. The MQTT
+password is kept there, because Game Mode has no desktop keyring. The panel
+never displays it: leave the field blank to keep it, or use **Remove Saved
+Password**.
+
+Custom-game rules aren't in the panel yet. To add some, edit `CUSTOM_GAMES` in
+that file as described in the Agent's README, switch on **Custom**, and
+select **Save Settings** (or restart the plugin).
+
+The log is `gsa_debug.log` in the matching logs folder, usually
+`~/homebrew/logs/gaming-status/`.
+
+## Don't run two copies on one Deck
+
+If you also installed the desktop Agent on this Deck (its tray icon or its
+systemd service), remove it or give it a different device name. Two copies with
+the same device name share one sensor, and the idle one keeps overwriting the
+other.
+
+To count the Deck and your PC as one player, add both Agent sensors (for
+example `sensor.gsa_steam_deck` and `sensor.gsa_gaming_pc`) to that player under
+**Gaming Status Agent Sensors** in Gaming Status. Playtime, history and
+achievements from both then go to the same place.
+
+## Updates
+
+Decky Loader updates the plugin. The Agent's own GitHub update check and its
+Home Assistant update entity are switched off here.
+
+## Development
+
+Requirements: Node.js 18+, Python 3 with pip, and `zip`. pnpm 9 is fetched by
+`npx` as needed.
+
+```
+scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py + paho-mqtt + psutil into py_modules/
+scripts/package.sh                  # build and zip into out/
+```
+
+`py_modules/` is committed, since the Decky plugin store doesn't run pip.
+`py_modules/AGENT_VERSION` records which Agent release the detection came from.
+To try changes to an unreleased Agent, use
+`scripts/sync_agent.sh --local <path to Gaming Status Agent checkout>`.
+
+| File | What it is |
+|---|---|
+| `main.py` | Decky backend: runs `gsa_linux` with Decky's folders, and exposes settings, status and diagnostics to the panel |
+| `src/index.tsx` | Quick Access Menu panel, and the listener that tells the backend which non-Steam shortcut is running |
+| `py_modules/` | Vendored Agent detection and its dependencies |
+
+## License
+
+BSD 3-Clause; see [LICENSE](LICENSE). Based on the
+[Decky plugin template](https://github.com/SteamDeckHomebrew/decky-plugin-template).

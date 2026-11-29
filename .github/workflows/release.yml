@@ -1,0 +1,53 @@
+# Packages the plugin and attaches the zip to the GitHub Release for the tag.
+# The tag must match package.json's version.
+#
+#   git tag 0.1.0 && git push origin 0.1.0
+
+name: Release
+
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to rebuild and re-upload, e.g. 0.1.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Pinned to a commit SHA (the comment is the version), as in the Agent repo.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check version
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [[ "$version" != "$TAG" ]]; then
+            echo "::error::Tag $TAG does not match package.json version $version"
+            exit 1
+          fi
+          grep -q '^EXTERNAL_SOURCES = ' py_modules/gsa_linux.py
+          echo "Agent: $(cat py_modules/AGENT_VERSION)"
+
+      - name: Package
+        run: scripts/package.sh
+
+      - name: Publish release
+        run: |
+          file="out/gaming-status-$TAG.zip"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$file" --clobber
+          else
+            gh release create "$TAG" "$file" --title "Gaming Status for Decky $TAG" \
+              --notes "Agent detection: $(cat py_modules/AGENT_VERSION)" --generate-notes
+          fi
