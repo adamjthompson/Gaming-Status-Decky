@@ -29,7 +29,8 @@ title instead of the shortcut's name.
 
 ## Install
 
-Decky Loader must already be installed.
+Decky Loader must already be installed. This plugin isn't in the Decky plugin
+store. It's installed only from this repository's Releases.
 
 1. Download `gaming-status-<version>.zip` from the [Releases page](../../releases/latest).
 2. In Decky, open **Settings → General** and switch on **Developer mode**.
@@ -84,7 +85,9 @@ achievements from both then go to the same place.
 
 ## Updates
 
-Decky Loader updates the plugin. The Agent's own GitHub update check and its
+Decky Loader doesn't update plugins installed from a zip. To update, download
+the new zip from the [Releases page](../../releases/latest) and install it the
+same way. Your settings are kept. The Agent's own GitHub update check and its
 Home Assistant update entity are switched off here.
 
 ## Development
@@ -97,7 +100,8 @@ scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py + paho-mqtt + psutil i
 scripts/package.sh                  # build and zip into out/
 ```
 
-`py_modules/` is committed, since the Decky plugin store doesn't run pip.
+`py_modules/` is committed so the release zip carries paho-mqtt and psutil,
+since Decky doesn't install Python dependencies.
 `py_modules/AGENT_VERSION` records which Agent release the detection came from.
 To try changes to an unreleased Agent, use
 `scripts/sync_agent.sh --local <path to Gaming Status Agent checkout>`.
