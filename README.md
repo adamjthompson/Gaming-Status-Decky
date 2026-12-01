@@ -15,17 +15,41 @@ button) instead of a tray icon.
 
 | Platform | How |
 |---|---|
-| **Non-Steam shortcuts** | Anything you've added to Steam as a non-Steam game: emulators set up by EmuDeck or Steam ROM Manager, RetroArch, other launchers. Reported under the shortcut's name, with the launcher `Non-Steam`. *On by default.* |
+| **Non-Steam shortcuts** | Anything you've added to Steam as a non-Steam game: emulators set up by EmuDeck or Steam ROM Manager, other launchers. Reported under the shortcut's name, with the launcher `Non-Steam`. With **RetroArch** switched on, a RetroArch game reports its own title instead. *On by default.* |
 | **Steam** *(off by default)* | The running game's AppId, matched to your installed games. Off by default, as in the Agent, because Home Assistant's own Steam integration would be a second, competing source. Switch it on if you don't use that. |
 | **Epic, GOG, Amazon Games** via [Heroic](https://heroicgameslauncher.com) | Reported under the game's store, with that store's gamertag, even when the game is launched from a Steam shortcut. |
 | **Lutris** | The game name Lutris gives the game's process. |
+| **RetroArch** *(off by default)* | The loaded game, asked from RetroArch over its network commands and tidied from the file name: `Legend of Zelda, The - A Link to the Past (USA)` shows as `The Legend of Zelda - A Link to the Past`. Covers EmuDeck's RetroArch, the Flatpak and the Steam version. Needs Network Commands switched on in RetroArch; see [RetroArch](#retroarch). |
 | **PCSX2**, **RPCS3** *(off by default)* | The disc's title, read from the running emulator. Needs PINE (PCSX2) or the IPC server (RPCS3) switched on in the emulator; see the Agent's README. |
 | **Custom** | Rules in the config file (see [Settings](#settings)). |
 
-When more than one matches, the order is Steam, Heroic, Lutris, the emulators,
-non-Steam shortcuts, then Custom. A Heroic game started from a Steam shortcut
-therefore still shows as Epic or GOG, and PCSX2 with PINE shows the real game
-title instead of the shortcut's name.
+When more than one matches, the order is RetroArch, Steam, Heroic, Lutris,
+PCSX2 and RPCS3, non-Steam shortcuts, then Custom. A Heroic game started from a
+Steam shortcut therefore still shows as Epic or GOG, and RetroArch, or PCSX2
+with PINE, shows the real game title instead of the shortcut's name. RetroArch
+comes first because it only answers while a game is loaded, so the Steam
+version of RetroArch shows the game rather than "RetroArch".
+
+RetroArch, PCSX2 and RPCS3 games also carry a `Console` attribute, such as
+`Super Nintendo` or `PlayStation 2`. For RetroArch it comes from the core, so
+a core that runs several systems reports its main one (Genesis Plus GX shows
+`Sega Genesis` for Game Gear games too).
+
+### RetroArch
+
+1. Open RetroArch. From Game Mode, start it from your library, or launch any
+   RetroArch game and open its menu.
+2. Go to **Settings → Network**, switch on **Network Commands**, and leave
+   **Network Command Port** at **55355**.
+3. Go to **Main Menu → Configuration File → Save Current Configuration**, then
+   quit RetroArch so it starts listening next time.
+4. In the plugin, switch on **RetroArch** under **Platforms** and select
+   **Save Settings**.
+
+Each copy of RetroArch has its own settings, so do this in the one you launch
+games with: EmuDeck uses the Flatpak, and the Steam version is separate. If
+you change the port, set `RETROARCH_CMD_PORT` in `gsa_config.json` to match.
+**Run Diagnostics** shows RetroArch's answer.
 
 ## Install
 
