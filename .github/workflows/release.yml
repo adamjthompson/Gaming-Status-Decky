@@ -14,20 +14,24 @@ on:
         description: "Existing tag to rebuild and re-upload, e.g. 0.1.0"
         required: true
 
+# Read-only by default. Only the publish job, which runs no third-party code
+# (no checkout, no pnpm), gets write access, so a compromised npm package in
+# the build can't push to the repo or edit releases.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       # Pinned to a commit SHA (the comment is the version), as in the Agent repo.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.TAG }}
+          # Don't leave the token in .git/config for the build steps.
+          persist-credentials: false
 
       - name: Check version
         run: |
@@ -37,17 +41,54 @@ jobs:
             exit 1
           fi
           grep -q '^EXTERNAL_SOURCES = ' py_modules/gsa_linux.py
-          echo "Agent: $(cat py_modules/AGENT_VERSION)"
+          agent="$(cat py_modules/AGENT_VERSION)"
+          # Released plugins ship Agent code from a published Agent release,
+          # not from someone's local checkout.
+          if [[ "$agent" == local:* ]]; then
+            echo "::error::py_modules came from a local Agent checkout ($agent). Re-sync from an Agent release tag: scripts/sync_agent.sh <tag>"
+            exit 1
+          fi
+          echo "Agent: $agent"
 
       - name: Package
-        run: scripts/package.sh
+        run: |
+          scripts/package.sh
+          cp py_modules/AGENT_VERSION out/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            out/gaming-status-${{ env.TAG }}.zip
+            out/AGENT_VERSION
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # Worked out here, not taken from the build job's files.
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
 
       - name: Publish release
+        working-directory: release
         run: |
-          file="out/gaming-status-$TAG.zip"
+          file="gaming-status-$TAG.zip"
+          # Release notes text only: one line, tag-shaped characters.
+          agent="$(head -n1 AGENT_VERSION | tr -cd 'A-Za-z0-9._+:/-')"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "$file" --clobber
           else
             gh release create "$TAG" "$file" --title "Gaming Status for Decky $TAG" \
-              --notes "Agent detection: $(cat py_modules/AGENT_VERSION)" --generate-notes
+              --notes "Agent detection: $agent" --generate-notes
           fi

@@ -11,8 +11,9 @@ cd "$here"
 [[ -f py_modules/gsa_linux.py ]] || { echo "py_modules is empty; run scripts/sync_agent.sh first." >&2; exit 1; }
 
 version="$(node -p 'require("./package.json").version')"
-npx -y pnpm@9 install --frozen-lockfile
-npx -y pnpm@9 run build
+# pnpm pinned exactly, like the lockfile it installs from.
+npx -y pnpm@9.15.9 install --frozen-lockfile
+npx -y pnpm@9.15.9 run build
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
