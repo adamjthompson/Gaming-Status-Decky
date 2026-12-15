@@ -78,6 +78,14 @@ def _coerce(kind, value):
     return "" if value is None else str(value).strip()
 
 
+def _broker_changed(old, new):
+    """True when the broker's address differs (case-blind). A port change on
+    the same machine, such as moving to 8883 for TLS, doesn't count."""
+    def where(config):
+        return str(config.get("MQTT_BROKER") or "").strip().lower()
+    return where(old) != where(new)
+
+
 class Plugin:
     def __init__(self):
         self._shortcut_lock = threading.Lock()
@@ -128,6 +136,9 @@ class Plugin:
         """Apply the panel's changes and restart detection and MQTT.
 
         A blank password keeps the saved one; the panel never receives it.
+        Except when the broker's address changes: the saved password
+        belongs to the old broker and is not sent to a new one unasked, so it
+        is removed and has to be entered again.
         """
         if not isinstance(patch, dict):
             return {"ok": False, "error": "Invalid settings"}
@@ -142,11 +153,16 @@ class Plugin:
                 updated[key] = _coerce(kind, value)
         except (TypeError, ValueError) as e:
             return {"ok": False, "error": f"Invalid value: {e}"}
+        password_cleared = False
+        if not patch.get("MQTT_PASS") and _broker_changed(gsa.CONFIG, updated):
+            password_cleared = bool(updated.get("MQTT_PASS") or updated.get(gsa.KEYRING_PENDING))
+            updated["MQTT_PASS"] = ""
+            updated.pop(gsa.KEYRING_PENDING, None)
         updated["CHECK_FOR_UPDATES"] = False
         if not gsa.save_config(updated):
             return {"ok": False, "error": "Could not write the config file; see the log."}
         gsa.restart_services()
-        return {"ok": True}
+        return {"ok": True, "password_cleared": password_cleared}
 
     async def clear_password(self):
         updated = dict(gsa.CONFIG, MQTT_PASS="")

@@ -86,7 +86,9 @@ plugin, usually `~/homebrew/settings/gaming-status/` (the **Config** line of
 **Run Diagnostics** shows the exact path), in the same format as the Agent's. Only your user can read the file. The MQTT
 password is kept there, because Game Mode has no desktop keyring. The panel
 never displays it: leave the field blank to keep it, or use **Remove Saved
-Password**.
+Password**. If you change the broker address and leave the field blank, the
+saved password is removed rather than sent to the new broker, so enter it
+again.
 
 Custom-game rules aren't in the panel yet. To add some, edit `CUSTOM_GAMES` in
 that file as described in the Agent's README, switch on **Custom**, and

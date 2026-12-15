@@ -53,6 +53,9 @@ interface State {
 interface Result {
   ok: boolean;
   error?: string;
+  // The broker changed and no new password was given, so the old one was
+  // removed rather than sent to the new broker.
+  password_cleared?: boolean;
 }
 
 const getConfig = callable<[], Config>("get_config");
@@ -199,8 +202,14 @@ function Content() {
     if (result.ok) {
       setDirty(false);
       if (password) setConfig({ ...config, MQTT_PASS_SET: true });
+      else if (result.password_cleared) setConfig({ ...config, MQTT_PASS_SET: false });
       setPassword("");
-      toaster.toast({ title: "Gaming Status", body: "Settings saved. Reconnecting…" });
+      toaster.toast({
+        title: "Gaming Status",
+        body: result.password_cleared
+          ? "Settings saved. The broker changed, so enter its password again."
+          : "Settings saved. Reconnecting…",
+      });
     } else {
       toaster.toast({ title: "Gaming Status", body: result.error ?? "Could not save settings." });
     }
