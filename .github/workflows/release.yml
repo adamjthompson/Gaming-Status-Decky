@@ -41,6 +41,7 @@ jobs:
             exit 1
           fi
           grep -q '^EXTERNAL_SOURCES = ' py_modules/gsa_linux.py
+          test -f py_modules/gsa_server.py
           agent="$(cat py_modules/AGENT_VERSION)"
           # Released plugins ship Agent code from a published Agent release,
           # not from someone's local checkout.
