@@ -36,6 +36,16 @@ interface Config {
   ENABLE_NONSTEAM: boolean;
   MQTT_PASS_SET: boolean;
   PLATFORMS: Platform[];
+  // "mqtt" or "server": one connection at a time.
+  CONNECTION: string;
+  SERVER_HOME_URL: string;
+  // The pairing, shown but never edited here; the token stays in the backend.
+  SERVER_URL: string;
+  SERVER_LABEL: string;
+  SERVER_PROFILE: string;
+  SERVER_PAIRED: boolean;
+  // Why the server connection can't work on this install, if it can't.
+  SERVER_SUPPORT_ERROR: string;
   [key: string]: unknown;
 }
 
@@ -48,6 +58,9 @@ interface State {
   mqtt_error: string;
   broker: string;
   sensor: string;
+  connection: string;
+  // "connected", the server client's status, or why it isn't connecting.
+  connection_status: string;
 }
 
 interface Result {
@@ -58,10 +71,17 @@ interface Result {
   password_cleared?: boolean;
 }
 
+interface PairResult extends Result {
+  approved?: boolean;
+  [key: string]: unknown;
+}
+
 const getConfig = callable<[], Config>("get_config");
 const saveConfig = callable<[patch: Record<string, unknown>], Result>("save_config");
 const clearPassword = callable<[], Result>("clear_password");
 const getState = callable<[], State>("get_state");
+const pair = callable<[link: string, code: string, deviceName: string], PairResult>("pair");
+const forgetPairing = callable<[], PairResult>("forget_pairing");
 const forceOffline = callable<[], boolean>("force_offline");
 const runDiagnostics = callable<[], string>("run_diagnostics");
 const setRunningShortcut = callable<[appid: number, name: string | null], boolean>(
@@ -114,11 +134,14 @@ function Status({ state }: { state: State | null }) {
     );
   }
   const playing = state.status === "playing";
-  const mqtt = state.mqtt_error
-    ? state.mqtt_error
-    : state.mqtt_connected
-      ? `Connected to ${state.broker}`
-      : `Not connected to ${state.broker}`;
+  const connection =
+    state.connection === "server"
+      ? state.connection_status
+      : state.mqtt_error
+        ? state.mqtt_error
+        : state.mqtt_connected
+          ? `Connected to ${state.broker}`
+          : `Not connected to ${state.broker}`;
   return (
     <>
       <PanelSectionRow>
@@ -128,7 +151,7 @@ function Status({ state }: { state: State | null }) {
         />
       </PanelSectionRow>
       <PanelSectionRow>
-        <Field label="MQTT" description={mqtt} />
+        <Field label={state.connection === "server" ? "Gaming Status Server" : "MQTT"} description={connection} />
       </PanelSectionRow>
     </>
   );
@@ -140,6 +163,9 @@ function Content() {
   const [password, setPassword] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [inviteLink, setInviteLink] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [pairing, setPairing] = useState(false);
 
   useEffect(() => {
     getConfig().then(setConfig);
@@ -196,7 +222,13 @@ function Content() {
 
   const onSave = async () => {
     setSaving(true);
-    const { PLATFORMS: _platforms, MQTT_PASS_SET: _passSet, ...patch } = config;
+    const {
+      PLATFORMS: _platforms,
+      MQTT_PASS_SET: _passSet,
+      SERVER_PAIRED: _paired,
+      SERVER_SUPPORT_ERROR: _supportError,
+      ...patch
+    } = config;
     const result = await saveConfig(password ? { ...patch, MQTT_PASS: password } : patch);
     setSaving(false);
     if (result.ok) {
@@ -214,6 +246,49 @@ function Content() {
       toaster.toast({ title: "Gaming Status", body: result.error ?? "Could not save settings." });
     }
   };
+
+  // A pairing is saved and used at once: the server has already created the
+  // device, and its key can't be fetched again. Other unsaved edits stay
+  // unsaved, for the Save button.
+  const pairResult = (result: PairResult) => {
+    const { ok: _ok, error: _error, approved: _approved, password_cleared: _cleared, ...fields } = result;
+    setConfig({ ...config, ...(fields as Partial<Config>) });
+  };
+
+  const onPair = async () => {
+    setPairing(true);
+    const result = await pair(inviteLink, inviteCode, config.HA_DEVICE_NAME);
+    setPairing(false);
+    if (result.ok) {
+      pairResult(result);
+      setInviteLink("");
+      setInviteCode("");
+      toaster.toast({
+        title: "Gaming Status",
+        body: result.approved
+          ? `Paired as "${result.SERVER_LABEL}". Connecting…`
+          : "Paired. The server's owner must approve this device before it can report.",
+      });
+    } else {
+      toaster.toast({ title: "Gaming Status", body: result.error ?? "Pairing failed." });
+    }
+  };
+
+  const onForget = () =>
+    showModal(
+      <ConfirmModal
+        strTitle="Forget this pairing?"
+        strDescription="To connect through the server again, you'll need a new invite. Ask the server's owner to revoke this device too. The plugin goes back to your MQTT broker."
+        strOKButtonText="Forget Pairing"
+        onOK={async () => {
+          const result = await forgetPairing();
+          if (result.ok) pairResult(result);
+          else toaster.toast({ title: "Gaming Status", body: result.error ?? "Could not forget the pairing." });
+        }}
+      />,
+    );
+
+  const useServer = config.CONNECTION === "server";
 
   const onClearPassword = async () => {
     const result = await clearPassword();
@@ -255,32 +330,99 @@ function Content() {
         </PanelSectionRow>
       </Section>
 
-      <Section title="MQTT">
-        {text("MQTT_BROKER", "Broker", { description: "Address of your MQTT broker" })}
-        {text("MQTT_PORT", "Port", { numeric: true })}
-        {text("MQTT_USER", "Username")}
+      <Section title="Connection">
+        {text("HA_DEVICE_NAME", "Device name", { description: "Becomes sensor.gsa_<device name>" })}
         <PanelSectionRow>
-          <TextField
-            label="Password"
-            description={config.MQTT_PASS_SET ? "Saved. Leave blank to keep it." : "Not set"}
-            bIsPassword
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              setDirty(true);
-            }}
+          <ToggleField
+            label="Use a Gaming Status Server"
+            description={
+              useServer
+                ? "Reports through a server, from anywhere. Off: your MQTT broker at home."
+                : "Off: reports to your MQTT broker at home. On: through a server, from anywhere."
+            }
+            checked={useServer}
+            onChange={(checked) => set("CONNECTION", checked ? "server" : "mqtt")}
           />
         </PanelSectionRow>
-        {config.MQTT_PASS_SET && (
-          <PanelSectionRow>
-            <ButtonItem layout="below" onClick={onClearPassword}>
-              Remove Saved Password
-            </ButtonItem>
-          </PanelSectionRow>
+
+        {useServer ? (
+          <>
+            {config.SERVER_SUPPORT_ERROR && (
+              <PanelSectionRow>
+                <Field label="Can't use a server" description={config.SERVER_SUPPORT_ERROR} />
+              </PanelSectionRow>
+            )}
+            <PanelSectionRow>
+              <Field
+                label={config.SERVER_PAIRED ? `Paired as "${config.SERVER_LABEL}"` : "Not paired yet"}
+                description={
+                  config.SERVER_PAIRED
+                    ? config.SERVER_URL
+                    : "Ask the server's owner for an invite, then paste the link below."
+                }
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <TextField
+                label={config.SERVER_PAIRED ? "New invite link" : "Invite link"}
+                description="Or the server's address, with the code below"
+                value={inviteLink}
+                onChange={(e) => setInviteLink(e.target.value)}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <TextField
+                label="Code"
+                description="Only if it isn't in the link"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="below" disabled={pairing || !inviteLink.trim()} onClick={onPair}>
+                {pairing ? "Pairing…" : "Pair"}
+              </ButtonItem>
+            </PanelSectionRow>
+            {config.SERVER_PAIRED && (
+              <PanelSectionRow>
+                <ButtonItem layout="below" onClick={onForget}>
+                  Forget Pairing
+                </ButtonItem>
+              </PanelSectionRow>
+            )}
+            {text("SERVER_HOME_URL", "Address at home (optional)", {
+              description:
+                "The server's address on your home network, tried first. Usually http://, so the pairing key crosses your network unencrypted.",
+            })}
+          </>
+        ) : (
+          <>
+            {text("MQTT_BROKER", "Broker", { description: "Address of your MQTT broker" })}
+            {text("MQTT_PORT", "Port", { numeric: true })}
+            {text("MQTT_USER", "Username")}
+            <PanelSectionRow>
+              <TextField
+                label="Password"
+                description={config.MQTT_PASS_SET ? "Saved. Leave blank to keep it." : "Not set"}
+                bIsPassword
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setDirty(true);
+                }}
+              />
+            </PanelSectionRow>
+            {config.MQTT_PASS_SET && (
+              <PanelSectionRow>
+                <ButtonItem layout="below" onClick={onClearPassword}>
+                  Remove Saved Password
+                </ButtonItem>
+              </PanelSectionRow>
+            )}
+            {toggle("MQTT_TLS", "TLS")}
+            {config.MQTT_TLS && text("MQTT_CA_CERT", "CA certificate", { description: "Path on the Deck; blank uses the system's" })}
+          </>
         )}
-        {toggle("MQTT_TLS", "TLS")}
-        {config.MQTT_TLS && text("MQTT_CA_CERT", "CA certificate", { description: "Path on the Deck; blank uses the system's" })}
-        {text("HA_DEVICE_NAME", "Device name", { description: "Becomes sensor.gsa_<device name>" })}
         {text("POLL_INTERVAL", "Poll interval (seconds)", { numeric: true })}
       </Section>
 

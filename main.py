@@ -2,7 +2,9 @@
 
 Runs Gaming Status Agent's Linux detection (py_modules/gsa_linux.py, copied
 from the Gaming Status Agent repo by scripts/sync_agent.sh) inside Decky's
-backend, with the Quick Access Menu panel in place of the tray. The frontend
+backend, with the Quick Access Menu panel in place of the tray. It reports to
+Home Assistant over MQTT, or through a Gaming Status Server (gsa_server.py,
+copied the same way), one at a time. The frontend
 adds one source the agent can't see on its own: the non-Steam shortcut Steam
 says is running.
 """
@@ -13,6 +15,7 @@ import threading
 # decky is provided by Decky Loader at runtime; gsa_linux is in py_modules/.
 import decky
 import gsa_linux as gsa
+import gsa_server
 
 # Launcher label for non-Steam shortcuts. Gaming Status shows any label it
 # doesn't have an icon for with the generic Agent icon, and doesn't treat this
@@ -31,8 +34,12 @@ EDITABLE_KEYS = {
     "MQTT_PASS": str, "MQTT_TLS": bool, "MQTT_CA_CERT": str, "POLL_INTERVAL": int,
     "EPIC_PROFILE_NAME": str, "GOG_PROFILE_NAME": str, "STEAM_PROFILE_NAME": str,
     SHORTCUT_ENABLE_KEY: bool,
+    "CONNECTION": str, "SERVER_HOME_URL": str,
     **{key: bool for key in gsa.PLATFORM_ENABLE_KEYS.values()},
 }
+# Shown to the panel, never changed by it: a pairing only comes from pair().
+# The token itself never leaves the backend.
+SERVER_INFO_KEYS = ("SERVER_URL", "SERVER_LABEL", "SERVER_PROFILE")
 
 
 def _configure_paths():
@@ -43,6 +50,9 @@ def _configure_paths():
     gsa.UPDATE_STATE_FILE = os.path.join(settings, "gsa_update.json")
     gsa.DEBUG_LOG_FILE = os.path.join(decky.DECKY_PLUGIN_LOG_DIR, "gsa_debug.log")
     gsa.HEADLESS = True
+    # How a Gaming Status Server lists this device.
+    gsa.SERVER_AGENT = "decky"
+    gsa.SERVER_AGENT_VERSION = decky.DECKY_PLUGIN_VERSION
     # PCSX2 and RPCS3 put their control sockets in $XDG_RUNTIME_DIR, which
     # Decky's backend may be started without.
     if not os.environ.get("XDG_RUNTIME_DIR"):
@@ -76,6 +86,34 @@ def _coerce(kind, value):
     if kind is int:
         return int(value)
     return "" if value is None else str(value).strip()
+
+
+def _server_info(config):
+    info = {key: config.get(key, "") for key in SERVER_INFO_KEYS}
+    info["SERVER_PAIRED"] = bool(config.get("SERVER_URL") and config.get("SERVER_TOKEN"))
+    return info
+
+
+def _check_connection(config):
+    """Why these settings can't be saved, or "" if they can."""
+    if config.get("CONNECTION") not in ("mqtt", "server"):
+        return "Unknown connection type"
+    try:
+        config["SERVER_HOME_URL"] = gsa_server.normalize_server_url(
+            config.get("SERVER_HOME_URL", ""), default_scheme="http")
+    except gsa_server.PairingError as e:
+        return f"Address at home: {e}"
+    if config["CONNECTION"] != "server":
+        return ""
+    if not (config.get("SERVER_URL") and config.get("SERVER_TOKEN")):
+        return "Pair with an invite first, or connect to your MQTT broker instead."
+    profile = gsa.sanitize_topic_part(config.get("HA_DEVICE_NAME", ""))
+    if config.get("SERVER_PROFILE") and profile != config["SERVER_PROFILE"]:
+        # The server only accepts the topics this device was paired with.
+        return (f"This device was paired as \"{config['SERVER_PROFILE']}\", so its device name "
+                f"can't change while it uses the server. Change it back, or forget the pairing "
+                f"and pair again with a new invite.")
+    return ""
 
 
 def _broker_changed(old, new):
@@ -123,6 +161,8 @@ class Plugin:
         config = {key: gsa.CONFIG.get(key, gsa.DEFAULT_CONFIG.get(key))
                   for key in EDITABLE_KEYS if key != "MQTT_PASS"}
         config[SHORTCUT_ENABLE_KEY] = bool(gsa.CONFIG.get(SHORTCUT_ENABLE_KEY, True))
+        config.update(_server_info(gsa.CONFIG))
+        config["SERVER_SUPPORT_ERROR"] = gsa_server.WEBSOCKETS_ERROR
         config["MQTT_PASS_SET"] = bool(gsa.CONFIG.get("MQTT_PASS")
                                        or gsa.CONFIG.get(gsa.KEYRING_PENDING))
         config["PLATFORMS"] = [
@@ -153,6 +193,9 @@ class Plugin:
                 updated[key] = _coerce(kind, value)
         except (TypeError, ValueError) as e:
             return {"ok": False, "error": f"Invalid value: {e}"}
+        problem = _check_connection(updated)
+        if problem:
+            return {"ok": False, "error": problem}
         password_cleared = False
         if not patch.get("MQTT_PASS") and _broker_changed(gsa.CONFIG, updated):
             password_cleared = bool(updated.get("MQTT_PASS") or updated.get(gsa.KEYRING_PENDING))
@@ -172,6 +215,38 @@ class Plugin:
         gsa.restart_services()
         return {"ok": True}
 
+    async def pair(self, link, code, device_name):
+        """Pair with a Gaming Status Server invite and connect through it.
+
+        device_name is the panel's, which may not be saved yet: the server
+        lists the device under it, and the sensor's name comes from it.
+        Returns the new pairing for the panel, or the reason it failed.
+        """
+        name = gsa._clean_name(device_name) or gsa.CONFIG.get("HA_DEVICE_NAME", "")
+        if not name:
+            return {"ok": False, "error": "Enter a device name first. It becomes your sensor's name."}
+        previous = gsa.CONFIG.get("HA_DEVICE_NAME")
+        gsa.CONFIG["HA_DEVICE_NAME"] = name
+        loop = asyncio.get_running_loop()
+        try:
+            paired = await loop.run_in_executor(None, gsa.pair_with_server, link or "", code or "")
+        except gsa_server.PairingError as e:
+            gsa.CONFIG["HA_DEVICE_NAME"] = previous
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # noqa: BLE001 - shown to the user, not raised
+            gsa.CONFIG["HA_DEVICE_NAME"] = previous
+            return {"ok": False, "error": f"Pairing failed: {e}"}
+        gsa.restart_services()
+        return {"ok": True, "approved": paired["approved"], "HA_DEVICE_NAME": name,
+                "CONNECTION": "server", **_server_info(gsa.CONFIG)}
+
+    async def forget_pairing(self):
+        """Remove the pairing and go back to the MQTT broker."""
+        if not gsa.forget_server_pairing():
+            return {"ok": False, "error": "Could not write the config file; see the log."}
+        gsa.restart_services()
+        return {"ok": True, "CONNECTION": "mqtt", **_server_info(gsa.CONFIG)}
+
     async def get_state(self):
         with gsa.STATE_LOCK:
             state = dict(gsa.GLOBAL_STATE)
@@ -179,6 +254,8 @@ class Plugin:
         state["mqtt_connected"] = bool(client and client.is_connected())
         state["mqtt_error"] = gsa.MQTT_SETUP_ERROR
         state["broker"] = gsa.CONFIG.get("MQTT_BROKER", "")
+        state["connection"] = "server" if gsa.using_server() else "mqtt"
+        state["connection_status"] = gsa.connection_status()
         state["sensor"] = f"sensor.gsa_{gsa.PROFILE_SANITIZED}"
         return state
 

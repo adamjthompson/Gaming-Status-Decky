@@ -1,8 +1,9 @@
 # Gaming Status for Decky
 
 A [Decky Loader](https://decky.xyz) plugin that reports what you're playing on
-your Steam Deck to Home Assistant over MQTT, for the
-[Gaming Status](https://github.com/adamjthompson/Gaming-Status) integration.
+your Steam Deck to Home Assistant over MQTT, or from anywhere through a
+[Gaming Status Server](https://github.com/adamjthompson/Gaming-Status-Server),
+for the [Gaming Status](https://github.com/adamjthompson/Gaming-Status) integration.
 
 It runs the same detection as the Linux version of
 [Gaming Status Agent](https://github.com/adamjthompson/Gaming-Status-Agent), in
@@ -65,26 +66,47 @@ store. It's installed only from this repository's Releases.
 
 Open the Quick Access Menu, then **Gaming Status**:
 
-1. Under **MQTT**, enter your broker's address and login. The **Device name**
-   starts as `Steam Deck` and becomes the Home Assistant sensor
-   (`sensor.gsa_steam_deck`).
+1. Under **Connection**, enter your MQTT broker's address and login, or pair
+   with a Gaming Status Server (see below). The **Device name** starts as
+   `Steam Deck` and becomes the Home Assistant sensor (`sensor.gsa_steam_deck`).
 2. Under **Platforms**, switch on the ones you use.
 3. Optionally, add **Gamertags**.
-4. Select **Save Settings**. The status at the top shows whether MQTT connected.
+4. Select **Save Settings**. The status at the top shows whether it connected.
 
 **Run Diagnostics** shows what the plugin sees right now and why. Start there
 when something looks wrong. **Force Offline** publishes Offline straight away.
 
-If the Deck goes to sleep, the broker publishes Offline for it about a minute
-and a half later, through MQTT's Last Will. Disabling or uninstalling the
+If the Deck goes to sleep, the broker (or the Gaming Status Server) publishes
+Offline for it about a minute and a half later. Disabling or uninstalling the
 plugin publishes Offline immediately.
+
+### Connecting from anywhere
+
+To report while the Deck is away from home, connect through a
+[Gaming Status Server](https://github.com/adamjthompson/Gaming-Status-Server)
+instead of your MQTT broker. You don't need the broker's address or password.
+
+1. Ask the server's owner for an invite.
+2. Under **Connection**, switch on **Use a Gaming Status Server**.
+3. Paste the invite link into **Invite link** and select **Pair**. On the
+   on-screen keyboard it can be easier to type the server's address there and
+   the code (such as `ABCD-1234`) under **Code**.
+
+The plugin connects straight away. It uses your MQTT broker or the server,
+never both, and keeps your MQTT settings for switching back. Switching keeps
+the same device name, so the sensor and its history carry over; while paired,
+the device name can't change. **Address at home** is optional: the server's
+address on your home network, tried first, so reporting keeps working at home
+when the internet is down. **Forget Pairing** goes back to MQTT; you'll need a
+new invite to use the server again.
 
 ## Settings
 
 Settings are kept in `gsa_config.json` in Decky's settings folder for the
 plugin, usually `~/homebrew/settings/gaming-status/` (the **Config** line of
 **Run Diagnostics** shows the exact path), in the same format as the Agent's. Only your user can read the file. The MQTT
-password is kept there, because Game Mode has no desktop keyring. The panel
+password and the Gaming Status Server pairing key are kept there, because Game
+Mode has no desktop keyring. The panel
 never displays it: leave the field blank to keep it, or use **Remove Saved
 Password**. If you change the broker address and leave the field blank, the
 saved password is removed rather than sent to the new broker, so enter it
@@ -122,12 +144,12 @@ Requirements: Node.js 18+, Python 3 with pip, and `zip`. pnpm 9 is fetched by
 `npx` as needed.
 
 ```
-scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py + paho-mqtt + psutil into py_modules/
+scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py, gsa_server.py, paho-mqtt, psutil, websockets
 scripts/package.sh                  # build and zip into out/
 ```
 
-`py_modules/` is committed so the release zip carries paho-mqtt and psutil,
-since Decky doesn't install Python dependencies.
+`py_modules/` is committed so the release zip carries paho-mqtt, psutil, and
+websockets, since Decky doesn't install Python dependencies.
 `py_modules/AGENT_VERSION` records which Agent release the detection came from.
 To try changes to an unreleased Agent, use
 `scripts/sync_agent.sh --local <path to Gaming Status Agent checkout>`.
