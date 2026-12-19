@@ -151,6 +151,8 @@ scripts/package.sh                  # build and zip into out/
 `py_modules/` is committed so the release zip carries paho-mqtt, psutil, and
 websockets, since Decky doesn't install Python dependencies.
 `py_modules/AGENT_VERSION` records which Agent release the detection came from.
+The packages' exact versions and hashes are in `scripts/requirements-vendor.txt`:
+the sync refuses any other download, and leaves `py_modules/` unchanged if it fails.
 To try changes to an unreleased Agent, use
 `scripts/sync_agent.sh --local <path to Gaming Status Agent checkout>`.
 
@@ -159,6 +161,11 @@ To try changes to an unreleased Agent, use
 | `main.py` | Decky backend: runs `gsa_linux` with Decky's folders, and exposes settings, status and diagnostics to the panel |
 | `src/index.tsx` | Quick Access Menu panel, and the listener that tells the backend which non-Steam shortcut is running |
 | `py_modules/` | Vendored Agent detection and its dependencies |
+
+## Security
+
+To report a security problem, see [SECURITY.md](SECURITY.md). Please don't open
+a public issue for it.
 
 ## License
 

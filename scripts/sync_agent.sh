@@ -43,15 +43,18 @@ if ! grep -q '^EXTERNAL_SOURCES = ' "$tmp/gsa_linux.py"; then
   exit 1
 fi
 
+# Exact versions and hashes (see that file): pip refuses any other download.
+# Installed into a temporary folder first, so a failed sync leaves
+# py_modules/ as it was.
+python3 -m pip install --quiet --target "$tmp/vendor" --no-compile --no-deps \
+  --require-hashes -r "$here/scripts/requirements-vendor.txt" \
+  --only-binary=:all: --platform manylinux2014_x86_64 \
+  --implementation cp --python-version "$PYTHON_VERSION"
+rm -rf "$tmp/vendor"/bin "$tmp/vendor"/*.dist-info/RECORD
+cp "$tmp/gsa_linux.py" "$tmp/gsa_server.py" "$tmp/vendor/"
+echo "$ref" > "$tmp/vendor/AGENT_VERSION"
+
 # Start clean so a dependency dropped upstream doesn't linger.
 find "$dest" -mindepth 1 ! -name '.keep' -exec rm -rf {} +
-
-python3 -m pip install --quiet --target "$dest" --no-compile \
-  --only-binary=:all: --platform manylinux2014_x86_64 \
-  --implementation cp --python-version "$PYTHON_VERSION" \
-  "paho-mqtt>=2.0,<3.0" "psutil>=5.9,<8.0" "websockets>=14.0,<16.0"
-rm -rf "$dest"/bin "$dest"/*.dist-info/RECORD
-
-cp "$tmp/gsa_linux.py" "$tmp/gsa_server.py" "$dest/"
-echo "$ref" > "$dest/AGENT_VERSION"
+cp -R "$tmp/vendor/." "$dest/"
 echo "Vendored gsa_linux.py and gsa_server.py ($ref), paho-mqtt, psutil, and websockets into py_modules/."
