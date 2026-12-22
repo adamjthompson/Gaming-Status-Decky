@@ -64,8 +64,9 @@ def _configure_paths():
 def _prepare_config():
     """Write plugin defaults on first run; keep the update check off for good.
 
-    Decky's store updates the plugin, and the agent's GitHub check would
-    compare the agent's version, not the plugin's.
+    The plugin is updated by installing a new release zip (it isn't in
+    Decky's store), and the agent's GitHub check would compare the agent's
+    version, not the plugin's.
     """
     config = gsa.load_config()
     changed = False
