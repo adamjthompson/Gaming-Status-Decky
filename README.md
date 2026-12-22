@@ -16,11 +16,11 @@ button) instead of a tray icon.
 
 | Platform | How |
 |---|---|
-| **Non-Steam shortcuts** | Anything you've added to Steam as a non-Steam game: emulators set up by EmuDeck or Steam ROM Manager, other launchers. Reported under the shortcut's name, with the launcher `Non-Steam`. With **RetroArch** switched on, a RetroArch game reports its own title instead. *On by default.* |
+| **Non-Steam shortcuts** | Anything you've added to Steam as a non-Steam game: emulators set up by EmuDeck or Steam ROM Manager, or other launchers. Reported under the shortcut's name, with the launcher `Non-Steam`. With **RetroArch** switched on, a RetroArch game reports its own title instead. *On by default.* |
 | **Steam** *(off by default)* | The running game's AppId, matched to your installed games. Off by default, as in the Agent, because Home Assistant's own Steam integration would be a second, competing source. Switch it on if you don't use that. |
 | **Epic, GOG, Amazon Games** via [Heroic](https://heroicgameslauncher.com) | Reported under the game's store, with that store's gamertag, even when the game is launched from a Steam shortcut. |
 | **Lutris** | The game name Lutris gives the game's process. |
-| **RetroArch** *(off by default)* | The loaded game, asked from RetroArch over its network commands and tidied from the file name: `Legend of Zelda, The - A Link to the Past (USA)` shows as `The Legend of Zelda - A Link to the Past`. Covers EmuDeck's RetroArch, the Flatpak and the Steam version. Needs Network Commands switched on in RetroArch; see [RetroArch](#retroarch). |
+| **RetroArch** *(off by default)* | The loaded game, asked from RetroArch over its network commands and tidied from the file name: `Legend of Zelda, The - A Link to the Past (USA)` shows as `The Legend of Zelda - A Link to the Past`. Covers EmuDeck's RetroArch, the Flatpak, and the Steam version. Needs Network Commands switched on in RetroArch; see [RetroArch](#retroarch). |
 | **PCSX2**, **RPCS3** *(off by default)* | The disc's title, read from the running emulator. Needs PINE (PCSX2) or the IPC server (RPCS3) switched on in the emulator; see the Agent's README. |
 | **Custom** | Rules in the config file (see [Settings](#settings)). |
 
@@ -31,7 +31,7 @@ with PINE, shows the real game title instead of the shortcut's name. RetroArch
 comes first because it only answers while a game is loaded, so the Steam
 version of RetroArch shows the game rather than "RetroArch".
 
-RetroArch, PCSX2 and RPCS3 games also carry a `Console` attribute, such as
+RetroArch, PCSX2, and RPCS3 games also carry a `Console` attribute, such as
 `Super Nintendo` or `PlayStation 2`. For RetroArch it comes from the core, so
 a core that runs several systems reports its main one (Genesis Plus GX shows
 `Sega Genesis` for Game Gear games too).
@@ -69,6 +69,11 @@ Open the Quick Access Menu, then **Gaming Status**:
 1. Under **Connection**, enter your MQTT broker's address and login, or pair
    with a Gaming Status Server (see below). The **Device name** starts as
    `Steam Deck` and becomes the Home Assistant sensor (`sensor.gsa_steam_deck`).
+   For MQTT, switch on **TLS** if your broker uses it (usually port 8883).
+   **CA certificate** then appears: the path on the Deck to your broker's CA
+   certificate. Leave it blank to use the system's certificates.
+   **Poll interval (seconds)** is how often the plugin checks what's running.
+   The default is 5.
 2. Under **Platforms**, switch on the ones you use.
 3. Optionally, add **Gamertags**.
 4. Select **Save Settings**. The status at the top shows whether it connected.
@@ -92,13 +97,34 @@ instead of your MQTT broker. You don't need the broker's address or password.
    on-screen keyboard it can be easier to type the server's address there and
    the code (such as `ABCD-1234`) under **Code**.
 
-The plugin connects straight away. It uses your MQTT broker or the server,
-never both, and keeps your MQTT settings for switching back. Switching keeps
-the same device name, so the sensor and its history carry over; while paired,
-the device name can't change. **Address at home** is optional: the server's
-address on your home network, tried first, so reporting keeps working at home
-when the internet is down. **Forget Pairing** goes back to MQTT; you'll need a
-new invite to use the server again.
+The plugin connects straight away. If the server's owner approves new
+devices, the plugin shows "Paired. The server's owner must approve this device
+before it can report." Until the owner approves the Deck, the plugin tries
+again every 60 seconds.
+
+The plugin uses your MQTT broker or the server, never both, and keeps your MQTT
+settings for switching back. Switching keeps the same device name, so the
+sensor and its history carry over. While paired, the device name can't change.
+
+To go back to your MQTT broker, switch off **Use a Gaming Status Server** and
+select **Save Settings**. The pairing is kept, so you can switch back to the
+server later without a new invite. **Forget Pairing** removes the pairing and
+goes back to MQTT. You'll need a new invite to use the server again.
+
+Once paired, the invite field is labeled **New invite link**. To pair again,
+for example with a different server, paste a new invite there and select
+**Pair**. The new pairing replaces the old one.
+
+**Address at home (optional)** is the server's address on your home network.
+The plugin tries it first, so reporting keeps working at home when the internet
+is down. Enter it and select **Save Settings**. An address without `http://` or
+`https://` is treated as `http://`. With an `http://` address, the Deck's
+pairing key crosses your home network unencrypted.
+
+If the panel shows **Can't use a server** with "the websockets package isn't
+installed" (or "websockets … is too old"), the plugin's files are incomplete.
+Download the zip from the [Releases page](../../releases/latest) and install
+it again. Your settings are kept.
 
 ## Settings
 
@@ -107,10 +133,10 @@ plugin, usually `~/homebrew/settings/gaming-status/` (the **Config** line of
 **Run Diagnostics** shows the exact path), in the same format as the Agent's. Only your user can read the file. The MQTT
 password and the Gaming Status Server pairing key are kept there, because Game
 Mode has no desktop keyring. The panel
-never displays it: leave the field blank to keep it, or use **Remove Saved
-Password**. If you change the broker address and leave the field blank, the
-saved password is removed rather than sent to the new broker, so enter it
-again.
+never shows the password or the key. To keep the saved MQTT password, leave
+**Password** blank. To delete it, select **Remove Saved Password**. If you
+change the broker address and leave **Password** blank, the saved password is
+removed rather than sent to the new broker, so enter the password again.
 
 Custom-game rules aren't in the panel yet. To add some, edit `CUSTOM_GAMES` in
 that file as described in the Agent's README, switch on **Custom**, and
@@ -128,7 +154,7 @@ other.
 
 To count the Deck and your PC as one player, add both Agent sensors (for
 example `sensor.gsa_steam_deck` and `sensor.gsa_gaming_pc`) to that player under
-**Gaming Status Agent Sensors** in Gaming Status. Playtime, history and
+**Gaming Status Agent Sensors** in Gaming Status. Playtime, history, and
 achievements from both then go to the same place.
 
 ## Updates
@@ -158,7 +184,7 @@ To try changes to an unreleased Agent, use
 
 | File | What it is |
 |---|---|
-| `main.py` | Decky backend: runs `gsa_linux` with Decky's folders, and exposes settings, status and diagnostics to the panel |
+| `main.py` | Decky backend: runs `gsa_linux` with Decky's folders, and exposes settings, status, and diagnostics to the panel |
 | `src/index.tsx` | Quick Access Menu panel, and the listener that tells the backend which non-Steam shortcut is running |
 | `py_modules/` | Vendored Agent detection and its dependencies |
 
