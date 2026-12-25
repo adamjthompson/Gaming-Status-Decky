@@ -10,7 +10,7 @@ import {
   showModal,
   staticClasses,
 } from "@decky/ui";
-import { callable, definePlugin, toaster } from "@decky/api";
+import { addEventListener, callable, definePlugin, removeEventListener, toaster } from "@decky/api";
 import { useEffect, useState } from "react";
 import { FaGamepad } from "react-icons/fa";
 
@@ -61,6 +61,9 @@ interface State {
   connection: string;
   // "connected", the server client's status, or why it isn't connecting.
   connection_status: string;
+  // From the plugin's daily update check.
+  update_available: boolean;
+  update_latest: string;
 }
 
 interface Result {
@@ -153,6 +156,14 @@ function Status({ state }: { state: State | null }) {
       <PanelSectionRow>
         <Field label={state.connection === "server" ? "Gaming Status Server" : "MQTT"} description={connection} />
       </PanelSectionRow>
+      {state.update_available && (
+        <PanelSectionRow>
+          <Field
+            label={`Update ${state.update_latest} available`}
+            description="Download it from the Releases page and install it as before."
+          />
+        </PanelSectionRow>
+      )}
     </>
   );
 }
@@ -439,6 +450,11 @@ function Content() {
         {text("GOG_PROFILE_NAME", "GOG")}
       </Section>
 
+      <Section title="Updates & Diagnostics">
+        {toggle("CHECK_FOR_UPDATES", "Check for updates daily", "Asks GitHub once a day whether there's a newer version of this plugin")}
+        {toggle("ALLOW_DIAGNOSTICS", "Allow remote diagnostics", "Lets Gaming Status Server ask for the Run Diagnostics report")}
+      </Section>
+
       <Section title="Save">
         <PanelSectionRow>
           <ButtonItem layout="below" disabled={!dirty || saving} onClick={onSave}>
@@ -460,6 +476,10 @@ export default definePlugin(() => {
     }
   });
   seedRunningShortcut();
+  // Notifications from the backend, such as a new version: shown even while
+  // the panel is closed.
+  const onNotification = (title: string, body: string) => toaster.toast({ title, body });
+  addEventListener<[title: string, body: string]>("notification", onNotification);
 
   return {
     name: "Gaming Status",
@@ -467,6 +487,7 @@ export default definePlugin(() => {
     content: <Content />,
     icon: <FaGamepad />,
     onDismount() {
+      removeEventListener("notification", onNotification);
       lifetime.unregister();
       reportShortcut(null, null);
     },

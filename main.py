@@ -24,6 +24,12 @@ SHORTCUT_LABEL = "Non-Steam"
 # Plugin-only switch, kept in the same config file. load_config() keeps keys
 # it doesn't know, and the desktop agent ignores this one.
 SHORTCUT_ENABLE_KEY = "ENABLE_NONSTEAM"
+# The plugin's own releases, for its update check. Each release attaches
+# versions.json, {"tag": ..., "decky": ...} (.github/workflows/release.yml).
+DECKY_RELEASES = "https://github.com/adamjthompson/Gaming-Status-Decky/releases"
+# Set once the update check has been switched on after updating from 0.3.3 or
+# earlier, which kept it off for good. After that it's the user's choice.
+UPDATE_CHECK_SET_KEY = "DECKY_UPDATE_CHECK_SET"
 # Device name on a fresh install. The agent's own default comes from the
 # account name, which is always "deck" here, so it would fall back to "Gamer".
 DEFAULT_DEVICE_NAME = "Steam Deck"
@@ -35,6 +41,7 @@ EDITABLE_KEYS = {
     "EPIC_PROFILE_NAME": str, "GOG_PROFILE_NAME": str, "STEAM_PROFILE_NAME": str,
     SHORTCUT_ENABLE_KEY: bool,
     "CONNECTION": str, "SERVER_HOME_URL": str,
+    "CHECK_FOR_UPDATES": bool, "ALLOW_DIAGNOSTICS": bool,
     **{key: bool for key in gsa.PLATFORM_ENABLE_KEYS.values()},
 }
 # Shown to the panel, never changed by it: a pairing only comes from pair().
@@ -53,6 +60,16 @@ def _configure_paths():
     # How a Gaming Status Server lists this device.
     gsa.SERVER_AGENT = "decky"
     gsa.SERVER_AGENT_VERSION = decky.DECKY_PLUGIN_VERSION
+    # The update check looks for this plugin's releases, not the agent's.
+    # There's no Install: Decky Loader doesn't update plugins installed from a zip.
+    gsa.UPDATE_MANIFEST_URL = f"{DECKY_RELEASES}/latest/download/versions.json"
+    gsa.RELEASES_URL = f"{DECKY_RELEASES}/latest"
+    gsa.RELEASE_TAG_URL = DECKY_RELEASES + "/tag/{tag}"
+    gsa.UPDATE_PLATFORM_KEY = "decky"
+    gsa.UPDATE_TITLE = "Gaming Status for Decky"
+    gsa.UPDATE_CURRENT_VERSION = decky.DECKY_PLUGIN_VERSION
+    gsa.UPDATE_NOTICE = ("Version {latest} is available. Download it from the Releases page "
+                         "and install it as before.")
     # PCSX2 and RPCS3 put their control sockets in $XDG_RUNTIME_DIR, which
     # Decky's backend may be started without.
     if not os.environ.get("XDG_RUNTIME_DIR"):
@@ -62,20 +79,18 @@ def _configure_paths():
 
 
 def _prepare_config():
-    """Write plugin defaults on first run; keep the update check off for good.
-
-    The plugin is updated by installing a new release zip (it isn't in
-    Decky's store), and the agent's GitHub check would compare the agent's
-    version, not the plugin's.
-    """
+    """Write plugin defaults on first run, and switch the update check on
+    once for those updating from 0.3.3 or earlier, which kept it off: it
+    compared the agent's version, not the plugin's, until 0.3.4."""
     config = gsa.load_config()
     changed = False
     if not os.path.exists(gsa.CONFIG_FILE):
         config["HA_DEVICE_NAME"] = DEFAULT_DEVICE_NAME
         config[SHORTCUT_ENABLE_KEY] = True
         changed = True
-    if config.get("CHECK_FOR_UPDATES"):
-        config["CHECK_FOR_UPDATES"] = False
+    if not config.get(UPDATE_CHECK_SET_KEY):
+        config["CHECK_FOR_UPDATES"] = True
+        config[UPDATE_CHECK_SET_KEY] = True
         changed = True
     if changed:
         gsa.save_config(config)
@@ -129,6 +144,7 @@ class Plugin:
     def __init__(self):
         self._shortcut_lock = threading.Lock()
         self._shortcut = None
+        self._loop = None
 
     # --- source for gsa.resolve_sources() ---
     def _shortcut_title(self):
@@ -146,10 +162,39 @@ class Plugin:
         _prepare_config()
         if not any(label == SHORTCUT_LABEL for label, _ in gsa.EXTERNAL_SOURCES):
             gsa.EXTERNAL_SOURCES.append((SHORTCUT_LABEL, self._shortcut_title))
-        await asyncio.get_running_loop().run_in_executor(None, gsa.start_services)
+        self._loop = asyncio.get_running_loop()
+        # No tray: notifications become toasts, and remote diagnostics get the
+        # same report as the panel's Run Diagnostics.
+        gsa.NOTIFIER = self._notify
+        gsa.DIAGNOSTIC_REPORT = self._diagnostic_report
+        # Built before the services, as the agent does, so the saved result
+        # is there when the update entity is published.
+        gsa.update_checker = gsa.UpdateChecker()
+        await self._loop.run_in_executor(None, gsa.start_services)
+        gsa.update_checker.start()
         decky.logger.info("Gaming Status started")
 
+    def _notify(self, message, title):
+        """Show a notification on the Steam Deck (a toast, from the
+        frontend). Called from the agent's threads."""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return False
+        asyncio.run_coroutine_threadsafe(decky.emit("notification", title, message), loop)
+        return True
+
+    def _diagnostic_report(self):
+        report = gsa.build_diagnostic_report()
+        with self._shortcut_lock:
+            shortcut = self._shortcut
+        line = (f"Non-Steam shortcut running: {shortcut[1]} (AppId {shortcut[0]})"
+                if shortcut else "Non-Steam shortcut running: none")
+        return f"{report}\n{line}"
+
     async def _unload(self):
+        if gsa.update_checker:
+            gsa.update_checker.stop()
+            gsa.update_checker = None
         # Publishes Offline before disconnecting.
         await asyncio.get_running_loop().run_in_executor(None, gsa.stop_services)
         decky.logger.info("Gaming Status stopped")
@@ -202,10 +247,12 @@ class Plugin:
             password_cleared = bool(updated.get("MQTT_PASS") or updated.get(gsa.KEYRING_PENDING))
             updated["MQTT_PASS"] = ""
             updated.pop(gsa.KEYRING_PENDING, None)
-        updated["CHECK_FOR_UPDATES"] = False
         if not gsa.save_config(updated):
             return {"ok": False, "error": "Could not write the config file; see the log."}
         gsa.restart_services()
+        if gsa.update_checker:
+            # Checks now if the check was just switched on and one is due.
+            gsa.update_checker.wake()
         return {"ok": True, "password_cleared": password_cleared}
 
     async def clear_password(self):
@@ -258,6 +305,9 @@ class Plugin:
         state["connection"] = "server" if gsa.using_server() else "mqtt"
         state["connection_status"] = gsa.connection_status()
         state["sensor"] = f"sensor.gsa_{gsa.PROFILE_SANITIZED}"
+        with gsa.UPDATE_LOCK:
+            state["update_available"] = bool(gsa.UPDATE_INFO["available"])
+            state["update_latest"] = gsa.UPDATE_INFO["latest"]
         return state
 
     async def force_offline(self):
@@ -267,14 +317,9 @@ class Plugin:
     async def run_diagnostics(self):
         loop = asyncio.get_running_loop()
         try:
-            report = await loop.run_in_executor(None, gsa.build_diagnostic_report)
+            return await loop.run_in_executor(None, self._diagnostic_report)
         except Exception as e:  # noqa: BLE001 - shown to the user, not raised
             return f"Diagnostics failed: {e}"
-        with self._shortcut_lock:
-            shortcut = self._shortcut
-        line = (f"Non-Steam shortcut running: {shortcut[1]} (AppId {shortcut[0]})"
-                if shortcut else "Non-Steam shortcut running: none")
-        return f"{report}\n{line}"
 
     async def set_running_shortcut(self, appid, name):
         """Called by the frontend when a non-Steam shortcut starts or stops."""
