@@ -145,6 +145,16 @@ select **Save Settings** (or restart the plugin).
 The log is `gsa_debug.log` in the matching logs folder, usually
 `~/homebrew/logs/gaming-status/`.
 
+### Remote diagnostics
+
+With **Allow remote diagnostics** on (the default), Gaming Status Server 0.8.0
+or later can ask for the same report as **Run Diagnostics**, from its web UI.
+The report shows the plugin's settings without the MQTT password or the
+Server pairing key, the launchers and games it found, and running launcher
+processes. It's sent to your broker, or the Server you paired with, and isn't
+kept there. To stop it being sent, deselect **Allow remote diagnostics** under
+**Updates & Diagnostics**, then select **Save Settings**.
+
 ## Don't run two copies on one Deck
 
 If you also installed the desktop Agent on this Deck (its tray icon or its
@@ -161,8 +171,22 @@ achievements from both then go to the same place.
 
 Decky Loader doesn't update plugins installed from a zip. To update, download
 the new zip from the [Releases page](../../releases/latest) and install it the
-same way. Your settings are kept. The Agent's own GitHub update check and its
-Home Assistant update entity are switched off here.
+same way. Your settings are kept.
+
+From 0.3.4, the plugin checks GitHub once a day for a newer release. It
+downloads only that release's small `versions.json`, and sends nothing but the
+plugin's version. When there's a new version:
+
+- a notification shows on the Steam Deck, once for each version
+- the panel says **Update x.y.z available**
+- Home Assistant shows it in **Settings → Updates**, with a link to the release
+  and no Install button. Through a Gaming Status Server, that needs Server 0.8.0
+  or later.
+
+To turn the check off, deselect **Check for updates daily** under **Updates &
+Diagnostics**, then select **Save Settings**. That also removes the update
+entity from Home Assistant. Updating from 0.3.3 or earlier switches the check
+on once.
 
 ## Development
 

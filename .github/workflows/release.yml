@@ -87,9 +87,12 @@ jobs:
           file="gaming-status-$TAG.zip"
           # Release notes text only: one line, tag-shaped characters.
           agent="$(head -n1 AGENT_VERSION | tr -cd 'A-Za-z0-9._+:/-')"
+          # The plugin's daily update check reads this from the latest release
+          # (0.3.4 and later). TAG matched package.json's version in the build.
+          printf '{"tag": "%s", "decky": "%s"}\n' "$TAG" "$TAG" > versions.json
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$file" --clobber
+            gh release upload "$TAG" "$file" versions.json --clobber
           else
-            gh release create "$TAG" "$file" --title "Gaming Status for Decky $TAG" \
+            gh release create "$TAG" "$file" versions.json --title "Gaming Status for Decky $TAG" \
               --notes "Agent detection: $agent" --generate-notes
           fi
