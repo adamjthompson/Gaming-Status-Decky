@@ -15,7 +15,8 @@ other copy of the Agent. Settings live in the Quick Access Menu (the **...**
 button) instead of a tray icon.
 
 It detects Steam games, non-Steam shortcuts, Epic, GOG, and Amazon Games through
-Heroic, Lutris, RetroArch, PCSX2, and RPCS3 *(experimental)*, plus your own rules.
+Heroic, Lutris, RetroArch, PCSX2, RPCS3 *(experimental)*, and 11 more emulators,
+including Dolphin, DuckStation, and PPSSPP, plus your own rules.
 
 <img src="docs/images/status.png" width="330" alt="Preview of the Status section, showing the game being played and the connection"> <img src="docs/images/platforms.png" width="330" alt="Preview of the Platforms section, with a switch for each platform">
 
