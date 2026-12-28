@@ -6,3 +6,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # What the panel is built with, from pnpm-lock.yaml. The Python packages are
+  # pinned in scripts/requirements-vendor.txt, and scripts/sync_agent.sh copies
+  # them into py_modules, so those are updated by hand.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
