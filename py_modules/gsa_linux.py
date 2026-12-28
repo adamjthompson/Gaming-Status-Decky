@@ -11,6 +11,8 @@ Detects:
   - Lutris games (the game name Lutris hands to the launched process)
   - PCSX2 and RPCS3 games, asked over each emulator's PINE socket
   - RetroArch games, asked over its network commands
+  - Games in Dolphin, DuckStation, PPSSPP, and other emulators, from the file
+    the emulator was started with (gsa_emulators.py)
   - Custom rules, by process name or (X11 only) window title
 
     python3 gsa_linux.py              tray icon and settings windows
@@ -40,9 +42,11 @@ from datetime import datetime
 import paho.mqtt.client as mqtt
 import psutil
 
+import gsa_emulators
 import gsa_server
+from gsa_emulators import clean_rom_title
 
-GSA_VERSION = "1.4.4"
+GSA_VERSION = "1.5.0"
 
 # --- GLOBALS & PATHS ---
 client = None
@@ -147,6 +151,9 @@ DEFAULT_CONFIG = {
     # in RetroArch. The port must match RetroArch's network_cmd_port.
     "ENABLE_RETROARCH": False,
     "RETROARCH_CMD_PORT": 55355,
+    # The emulators in gsa_emulators.py (ENABLE_DOLPHIN and so on), all off
+    # until asked for.
+    **{gsa_emulators.ENABLE_KEYS[label]: False for label in gsa_emulators.LINUX_EMULATORS},
     "ENABLE_CUSTOM": False,
     "MQTT_BROKER": "192.168.1.xxx",
     "MQTT_PORT": 1883,
@@ -195,11 +202,12 @@ PLATFORM_ENABLE_KEYS = {
     "PCSX2": "ENABLE_PCSX2",
     "RPCS3": "ENABLE_RPCS3",
     "RetroArch": "ENABLE_RETROARCH",
+    **{label: gsa_emulators.ENABLE_KEYS[label] for label in gsa_emulators.LINUX_EMULATORS},
     "Custom": "ENABLE_CUSTOM"
 }
 
-PLATFORM_ORDER = ("Amazon Games", "Epic", "GOG", "Lutris", "PCSX2", "RetroArch", "RPCS3",
-                  "Steam", "Custom")
+PLATFORM_ORDER = (*sorted((name for name in PLATFORM_ENABLE_KEYS if name != "Custom"),
+                          key=str.lower), "Custom")
 
 PLATFORM_NOTES = {
     "Amazon Games": "via Heroic",
@@ -209,6 +217,7 @@ PLATFORM_NOTES = {
     "PCSX2": "needs PINE enabled in PCSX2",
     "RPCS3": "experimental; needs IPC enabled in RPCS3",
     "RetroArch": "needs Network Commands enabled in RetroArch",
+    **gsa_emulators.LINUX_NOTES,
 }
 
 # Filled in at startup and on every restart.
@@ -981,46 +990,9 @@ RETROARCH_SYSTEMS = {
     "zx_spectrum": "ZX Spectrum",
 }
 
-# Extensions taken off a content name. RetroArch already leaves the extension
-# off, so this only matters for builds that don't; a fixed list keeps names
-# such as "Mr.Do" whole.
-ROM_EXTENSIONS = {
-    "7z", "32x", "a26", "a52", "a78", "bin", "cdi", "chd", "col", "cso", "cue", "fds",
-    "gb", "gba", "gbc", "gcm", "gdi", "gen", "gg", "img", "int", "iso", "j64", "lnx",
-    "m3u", "md", "n64", "nds", "nes", "ngc", "ngp", "pbp", "pce", "rvz", "sfc", "sg",
-    "smc", "smd", "sms", "v64", "vb", "wbfs", "ws", "wsc", "z64", "zip",
-}
-_ROM_TAG_RE = re.compile(r'\s*(\([^()]*\)|\[[^\[\]]*\])\s*$')
-_ROM_ARTICLE_RE = re.compile(r'^(.*\S), (The|A|An)$')
-
 # Game title -> console, for the RetroArch game being published. Kept per
 # title, as GOG_ID_BY_TITLE is, so a republish sends the same console.
 RETROARCH_CONSOLE_BY_TITLE = {}
-
-
-def clean_rom_title(name):
-    """A game title from a ROM file name: "Legend of Zelda, The - A Link to the
-    Past (USA) [!]" -> "The Legend of Zelda - A Link to the Past". Region,
-    revision and dump tags go, so cover art matches and regional copies share
-    one playtime."""
-    raw = str(name or "").strip()
-    title = re.split(r'\.(?:zip|7z)#', raw, flags=re.IGNORECASE)[-1]
-    title = title.replace("\\", "/").rsplit("/", 1)[-1]
-    stem, ext = os.path.splitext(title)
-    if stem and ext[1:].lower() in ROM_EXTENSIONS:
-        title = stem
-    if " " not in title and "_" in title:
-        title = title.replace("_", " ")
-    previous = None
-    while previous != title:
-        previous = title
-        title = _ROM_TAG_RE.sub("", title)
-    head, sep, rest = title.partition(" - ")
-    article = _ROM_ARTICLE_RE.match(head)
-    if article:
-        head = f"{article.group(2)} {article.group(1)}"
-    title = " ".join((head + sep + rest).split())
-    return title or raw
 
 
 def retroarch_console(system_id):
@@ -1069,7 +1041,10 @@ def retroarch_query(port):
 
 
 def retroarch_running(snapshot):
-    return any(info["name"].startswith(RETROARCH_PROCS) for info in snapshot.values())
+    # Some AppImages run as "AppRun", a link to the real program.
+    return any(info["name"].startswith(RETROARCH_PROCS)
+               or os.path.basename(info["exe"]).lower().startswith(RETROARCH_PROCS)
+               for info in snapshot.values())
 
 
 def find_retroarch_game(snapshot):
@@ -1100,10 +1075,27 @@ def console_for(launcher, game_title):
     if launcher == "RetroArch":
         return RETROARCH_CONSOLE_BY_TITLE.get(game_title) or "None"
     emu = PINE_EMULATORS.get(launcher)
-    return emu["console"] if emu else "None"
+    if emu:
+        return emu["console"]
+    return gsa_emulators.console_for(launcher, game_title) or "None"
 
 
 # --- CUSTOM ---
+# The same windows the Windows agent leaves out: a page about a game isn't the
+# game.
+BROWSER_SUFFIXES = (
+    " - google chrome", " - chromium", " - mozilla firefox", " - microsoft edge",
+    " - brave", " - opera", " - vivaldi", " - youtube", " - discord"
+)
+
+
+def is_browser_title(title):
+    """Whether a window title is a web page's or a Discord channel's. Firefox
+    puts an em dash before its name, and Edge a zero-width space inside its."""
+    plain = title.lower().replace("\u2014", "-").replace("\u200b", "").rstrip()
+    return plain.endswith(BROWSER_SUFFIXES)
+
+
 # Window titles are reused for this long: listing them starts a wmctrl process,
 # which every poll (5 s by default) was too often for a check that rarely
 # changes. A title rule can therefore take up to this long longer to notice a
@@ -1176,7 +1168,7 @@ def find_custom_game(snapshot):
     running = running_exe_names(snapshot)
     titles = None
     if any(g.get("type") == "Window Title" for g in games):
-        titles = get_window_titles() or []
+        titles = [t for t in get_window_titles() or [] if not is_browser_title(t)]
     for game in games:
         try:
             match = match_custom_game(game, running, titles)
@@ -1201,8 +1193,10 @@ def snapshot_processes():
 
     Empty when every platform is switched off, since nothing would read it.
     A process's exe is read only while a Heroic platform is on: Heroic's
-    install-folder match is the only detector that uses it, and reading it
-    for another user's or the kernel's processes fails one process at a time.
+    install-folder match is the only detector that needs everyone's, and
+    reading it for another user's or the kernel's processes fails one process
+    at a time. An AppImage that runs as "AppRun" or "AppRun.wrapped" is the
+    exception: its exe is the only thing that names the program.
     """
     snapshot = {}
     if not any(platform_enabled(name) for name in PLATFORM_ORDER):
@@ -1212,9 +1206,16 @@ def snapshot_processes():
         attrs.append('exe')
     for proc in psutil.process_iter(attrs):
         info = proc.info
+        name = (info.get('name') or "").lower()
+        exe = info.get('exe') or ""
+        if name.startswith("apprun") and not exe:
+            try:
+                exe = proc.exe()
+            except (psutil.Error, OSError):
+                pass
         snapshot[info['pid']] = {
-            "name": (info.get('name') or "").lower(),
-            "exe": info.get('exe') or "",
+            "name": name,
+            "exe": exe,
             "cmdline": [a for a in (info.get('cmdline') or []) if isinstance(a, str)],
             "ppid": info.get('ppid') or 0,
             "created": info.get('create_time') or 0,
@@ -1284,6 +1285,10 @@ def iter_sources(snapshot):
     for label in PINE_EMULATORS:
         if platform_enabled(label):
             yield label, run(label, lambda l=label: find_pine_game(l, snapshot))
+    for label in gsa_emulators.LINUX_EMULATORS:
+        if platform_enabled(label):
+            yield label, run(label, lambda l=label: gsa_emulators.find_linux_game(
+                l, snapshot, MAX_TITLE_LEN))
     for label, fn in EXTERNAL_SOURCES:
         yield label, run(label, fn)
     if platform_enabled("Custom"):
@@ -1546,7 +1551,9 @@ def fetch_latest_version():
         UPDATE_MANIFEST_URL,
         headers={'User-Agent': f'Gaming-Status-Agent/{current_version()}'}
     )
-    with urllib.request.urlopen(req, timeout=10) as response:
+    # The Steam Deck plugin's Python may not find the system's certificates.
+    with urllib.request.urlopen(req, timeout=10,
+                                context=gsa_server.ssl_context()) as response:
         content = response.read(MAX_MANIFEST_BYTES + 1)
     if len(content) > MAX_MANIFEST_BYTES:
         raise ValueError("versions.json exceeds size limit")
@@ -2232,7 +2239,11 @@ def _configure_and_connect(client):
 
     if CONFIG.get("MQTT_TLS"):
         try:
-            client.tls_set(ca_certs=CONFIG.get("MQTT_CA_CERT", "").strip() or None)
+            ca_cert = CONFIG.get("MQTT_CA_CERT", "").strip()
+            if ca_cert:
+                client.tls_set(ca_certs=ca_cert)
+            else:
+                client.tls_set_context(gsa_server.ssl_context())
             debug_log("MQTT TLS enabled.")
         except Exception as e:
             # Connecting anyway would send the login unencrypted to a broker
@@ -2331,8 +2342,12 @@ def build_diagnostic_report():
                f"Amazon {HEROIC_SCAN_INFO['Amazon Games']}")
 
     snapshot = snapshot_processes()
-    running = sorted({LAUNCHER_PROCESSES[i["name"]] for i in snapshot.values()
-                      if i["name"] in LAUNCHER_PROCESSES})
+    running = {LAUNCHER_PROCESSES[i["name"]] for i in snapshot.values()
+               if i["name"] in LAUNCHER_PROCESSES}
+    running.update(label for label in gsa_emulators.LINUX_EMULATORS
+                   if any(gsa_emulators.is_linux_emulator(label, i["name"], i["cmdline"], i["exe"])
+                          for i in snapshot.values()))
+    running = sorted(running, key=str.lower)
     out.append(f"Launchers running: {', '.join(running) or 'none'}")
 
     reapers = [steam_appid_from_cmdline(i["cmdline"]) for i in snapshot.values()]
@@ -2786,14 +2801,15 @@ def show_platforms_ui():
              font=("", 10, "bold")).grid(row=0, column=0, columnspan=2,
                                          padx=15, pady=(12, 6), sticky="w")
     vars_dict = {}
-    row = 1
-    for label in PLATFORM_ORDER:
+    # Two columns, read down and then across, so the window fits small screens.
+    per_column = (len(PLATFORM_ORDER) + 1) // 2
+    for index, label in enumerate(PLATFORM_ORDER):
         var = tk.BooleanVar(value=platform_enabled(label))
         vars_dict[label] = var
         text = f"{label}  ({PLATFORM_NOTES[label]})" if label in PLATFORM_NOTES else label
         tk.Checkbutton(win, text=text, variable=var).grid(
-            row=row, column=0, columnspan=2, padx=15, sticky="w")
-        row += 1
+            row=1 + index % per_column, column=index // per_column, padx=15, sticky="w")
+    row = 1 + per_column
 
     def save():
         for label, var in vars_dict.items():

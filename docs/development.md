@@ -3,7 +3,7 @@
 Requirements: Node.js 18+, Python 3 with pip, and `zip`. pnpm 9 is fetched by `npx` as needed.
 
 ```
-scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py, gsa_server.py, paho-mqtt, psutil, websockets
+scripts/sync_agent.sh <agent tag>   # vendor gsa_linux.py, gsa_server.py, gsa_emulators.py, paho-mqtt, psutil, websockets
 scripts/package.sh                  # build and zip into out/
 ```
 
