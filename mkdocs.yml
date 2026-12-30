@@ -1,64 +1,7 @@
+# The documentation moved to Gaming Status Agent's site. docs/ has only a
+# redirect for each old page, which MkDocs copies as they are.
 site_name: Gaming Status for Decky
-site_description: Reports what you are playing on your Steam Deck to Home Assistant
 site_url: https://adamjthompson.github.io/Gaming-Status-Decky/
-repo_url: https://github.com/adamjthompson/Gaming-Status-Decky
-repo_name: adamjthompson/Gaming-Status-Decky
-edit_uri: edit/main/docs/
 
 theme:
   name: material
-  logo: assets/logo.png
-  favicon: assets/logo.png
-  palette:
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: indigo
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
-      primary: indigo
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
-  features:
-    - navigation.tabs
-    - navigation.tabs.sticky
-    - navigation.sections
-    - navigation.top
-    - navigation.footer
-    - search.highlight
-    - content.code.copy
-    - toc.follow
-
-# Broken links and #anchors are warnings, which --strict (CI and deploy)
-# turns into build failures.
-validation:
-  links:
-    anchors: warn
-
-markdown_extensions:
-  - admonition
-  - attr_list
-  - tables
-  - toc:
-      permalink: true
-  - pymdownx.highlight
-  - pymdownx.superfences:
-      custom_fences:
-        - name: mermaid
-          class: mermaid
-          format: !!python/name:pymdownx.superfences.fence_code_format
-
-nav:
-  - Home: index.md
-  - Install: install.md
-  - Set Up: set-up.md
-  - Connecting from Anywhere: connecting-from-anywhere.md
-  - What It Detects: what-it-detects.md
-  - RetroArch: retroarch.md
-  - Settings and Diagnostics: settings.md
-  - Updates: updates.md
-  - Development: development.md
-  - Other Projects: https://adamjthompson.github.io/Gaming-Status/getting-started/how-it-fits-together/
